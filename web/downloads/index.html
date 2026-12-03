@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Скачать CuscutaDetector</title>
+  <link rel="stylesheet" href="/style.css" />
+  <style>
+    .dl {
+      max-width: 720px;
+      margin: 40px auto;
+      padding: 24px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+    }
+    .dl h1 { margin-top: 0; font-size: 1.4rem; }
+    .dl p, .dl li { color: var(--panel-fg); line-height: 1.5; }
+    .dl .meta { color: var(--muted); font-size: 0.9rem; }
+    .dl a.btn {
+      display: inline-block;
+      margin: 8px 8px 0 0;
+      padding: 10px 16px;
+      background: var(--accent2);
+      border-radius: 6px;
+      color: #fff;
+      text-decoration: none;
+      font-weight: 600;
+    }
+    .dl a.btn.secondary { background: #243247; border: 1px solid var(--border); }
+    .dl a.home { color: var(--muted); }
+  </style>
+</head>
+<body>
+  <div class="dl">
+    <p><a class="home" href="/">← Веб-карта Повилика</a></p>
+    <h1>CuscutaDetector</h1>
+    <p>
+      Отдельное приложение для поиска очагов повилики на <strong>RGB</strong>-ортофотоплане
+      (алгоритм <strong>HSV</strong>). Работает без сервера: загрузили TIFF → настроили
+      чувствительность → сохранили зоны в <strong>KML</strong> для агродрона.
+    </p>
+    <p class="meta">Версия 1.0 · Windows 10/11 (64-bit) · не требует установки Python</p>
+
+    <p>
+      <a class="btn" id="btnWin" href="/downloads/CuscutaDetector.exe">Скачать для Windows (.exe)</a>
+      <a class="btn secondary" id="btnSrc" href="/downloads/CuscutaDetector-src.zip">Исходники (.zip)</a>
+      <a class="btn secondary" id="btnLin" href="/downloads/CuscutaDetector-linux" hidden>Linux (бинарник)</a>
+    </p>
+
+    <h2 style="font-size:1rem;margin-top:28px">Как пользоваться</h2>
+    <ol>
+      <li>Скачайте и запустите <code>CuscutaDetector.exe</code> (при предупреждении Windows — «Подробнее → Выполнить в любом случае»).</li>
+      <li>Нажмите «Загрузить RGB-ортофотоплан» и выберите GeoTIFF.</li>
+      <li>Подберите чувствительность HSV, при необходимости поправьте кистью.</li>
+      <li>«Рассчитать полигоны» → «Сохранить KML».</li>
+    </ol>
+
+    <p class="meta" id="status">Проверка наличия файлов…</p>
+  </div>
+  <script>
+    async function probe(id, url) {
+      try {
+        const r = await fetch(url, { method: "HEAD", cache: "no-store" });
+        const el = document.getElementById(id);
+        if (!r.ok) {
+          el.style.opacity = "0.45";
+          el.title = "Файл ещё не выложен на сервер";
+          return false;
+        }
+        if (id === "btnLin") el.hidden = false;
+        return true;
+      } catch (_) {
+        return false;
+      }
+    }
+    (async () => {
+      const a = await probe("btnWin", "/downloads/CuscutaDetector.exe");
+      const b = await probe("btnSrc", "/downloads/CuscutaDetector-src.zip");
+      await probe("btnLin", "/downloads/CuscutaDetector-linux");
+      document.getElementById("status").textContent = a || b
+        ? "Файлы готовы к скачиванию."
+        : "Сборки ещё нет: положите CuscutaDetector.exe и/или zip в папку web/downloads/.";
+    })();
+  </script>
+</body>
+</html>

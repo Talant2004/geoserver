@@ -1,3 +1,8 @@
+"""Внутренняя версия (RGB + опциональный NDVI).
+
+Публичная отдельная сборка только RGB/HSV для скачивания с сайта:
+  cuscuta_detector/  →  web/downloads/
+"""
 import sys
 import numpy as np
 import cv2

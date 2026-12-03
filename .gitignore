@@ -28,3 +28,14 @@ tools/tiffs/FieldNav/field_roads.gpkg
 # Дубликаты тяжёлых растров (оригиналы достаточно в tiffs/ или на сервере)
 tools/tiffs/*.tif
 tools/tiffs/*.tif.aux.xml
+
+# CuscutaDetector builds / downloads (exe собирается в GitHub Actions)
+cuscuta_detector/.venv/
+cuscuta_detector/dist/
+cuscuta_detector/build/
+cuscuta_detector/*.spec
+web/downloads/*.exe
+web/downloads/CuscutaDetector-linux
+web/downloads/*.zip
+server/scrot*.deb
+*.BACKUP.docx

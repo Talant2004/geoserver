@@ -1,4 +1,4 @@
-"""PDF «Акт фитосанитарного обследования»."""
+"""PDF «Акт фитосанитарного обследования» (формальный бланк)."""
 from __future__ import annotations
 
 import io
@@ -19,6 +19,7 @@ from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, Tabl
 
 WORKSPACE = "povilika"
 MAP_W, MAP_H = 1200, 720
+PEST = "Cuscuta campestris (повилика полевая)"
 
 _FONT_REG = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
 _FONT_BOLD = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
@@ -41,7 +42,6 @@ def _lonlat_to_mercator(lon: float, lat: float) -> tuple[float, float]:
 
 
 def _feature_ring(geom: dict) -> list[tuple[float, float]]:
-    """Return exterior ring as (lon, lat) list."""
     if not geom:
         return []
     t = geom.get("type")
@@ -57,10 +57,7 @@ def _centroid(ring: list[tuple[float, float]]) -> tuple[float, float]:
     if len(ring) < 3:
         return (0.0, 0.0)
     pts = ring[:-1] if ring[0] == ring[-1] else ring
-    return (
-        sum(p[0] for p in pts) / len(pts),
-        sum(p[1] for p in pts) / len(pts),
-    )
+    return (sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts))
 
 
 def _bbox_mercator(rings: list[list[tuple[float, float]]], pad: float = 0.08) -> tuple[float, float, float, float]:
@@ -71,13 +68,11 @@ def _bbox_mercator(rings: list[list[tuple[float, float]]], pad: float = 0.08) ->
             xs.append(x)
             ys.append(y)
     if not xs:
-        # Kazakhstan fallback
         return (6000000, 5000000, 9000000, 7000000)
     minx, maxx = min(xs), max(xs)
     miny, maxy = min(ys), max(ys)
     dx = max(maxx - minx, 50.0)
     dy = max(maxy - miny, 50.0)
-    # keep aspect ~ MAP_W/MAP_H
     target = MAP_W / MAP_H
     if dx / dy < target:
         dx = dy * target
@@ -105,7 +100,6 @@ def fetch_foci(
         "srsName": "EPSG:4326",
     }
     if fids:
-        # GeoServer feature id filter via FEATUREID
         params["featureid"] = ",".join(fids)
     elif survey_layer:
         safe = survey_layer.replace("'", "''")
@@ -113,8 +107,7 @@ def fetch_foci(
 
     r = requests.get(f"{geoserver_url.rstrip('/')}/{WORKSPACE}/wfs", params=params, timeout=timeout)
     r.raise_for_status()
-    data = r.json()
-    return list(data.get("features") or [])
+    return list((r.json()).get("features") or [])
 
 
 def fetch_map_png(
@@ -164,9 +157,7 @@ def _overlay_polygons(
 
     def to_px(lon: float, lat: float) -> tuple[float, float]:
         x, y = _lonlat_to_mercator(lon, lat)
-        px = (x - minx) / dx * w
-        py = (maxy - y) / dy * h
-        return px, py
+        return (x - minx) / dx * w, (maxy - y) / dy * h
 
     for ring in rings:
         if len(ring) < 3:
@@ -196,7 +187,7 @@ def build_act_pdf(
     base_png = fetch_map_png(geoserver_url, survey_layer, bbox) if survey_layer else None
     map_png = _overlay_polygons(base_png, rings, bbox)
 
-    rows_data: list[tuple[int, float, float, float]] = []
+    rows_data: list[tuple[int, float, float, float, float]] = []
     total_m2 = 0.0
     for i, f in enumerate(features, start=1):
         props = f.get("properties") or {}
@@ -205,9 +196,8 @@ def build_act_pdf(
         area_ha = float(props.get("area_ha") or 0.0)
         area_m2 = area_ha * 10000.0
         total_m2 += area_m2
-        rows_data.append((i, lon, lat, area_m2))
+        rows_data.append((i, lon, lat, area_m2, area_ha))
 
-    # field center from all rings
     all_pts = [p for r in rings for p in r]
     if all_pts:
         field_lon = sum(p[0] for p in all_pts) / len(all_pts)
@@ -215,95 +205,149 @@ def build_act_pdf(
     else:
         field_lon = field_lat = 0.0
 
+    today = datetime.now(timezone.utc).astimezone()
+    act_no = f"ФСО-{abs(hash(survey_layer)) % 100000}-{today.strftime('%Y%m%d')}"
+
     buf = io.BytesIO()
     doc = SimpleDocTemplate(
         buf,
         pagesize=A4,
         leftMargin=18 * mm,
         rightMargin=18 * mm,
-        topMargin=16 * mm,
-        bottomMargin=16 * mm,
-        title="Акт фитосанитарного обследования",
+        topMargin=14 * mm,
+        bottomMargin=14 * mm,
+        title=f"Акт фитосанитарного обследования № {act_no}",
     )
     styles = getSampleStyleSheet()
-    title_style = ParagraphStyle(
-        "TitleRu",
-        parent=styles["Title"],
-        fontName=font_bold,
-        fontSize=14,
-        leading=18,
-        spaceAfter=8,
-    )
-    body = ParagraphStyle(
-        "BodyRu",
-        parent=styles["Normal"],
-        fontName=font,
-        fontSize=10,
-        leading=14,
-    )
-    small = ParagraphStyle(
-        "SmallRu",
-        parent=styles["Normal"],
-        fontName=font,
-        fontSize=9,
-        leading=12,
-        textColor=colors.HexColor("#555555"),
-    )
+    center = ParagraphStyle("C", parent=styles["Normal"], fontName=font_bold, fontSize=14, alignment=1, leading=18)
+    body = ParagraphStyle("B", parent=styles["Normal"], fontName=font, fontSize=10, leading=14)
+    h = ParagraphStyle("H", parent=styles["Normal"], fontName=font_bold, fontSize=11, leading=14, spaceBefore=8, spaceAfter=4)
+    small = ParagraphStyle("S", parent=styles["Normal"], fontName=font, fontSize=8, textColor=colors.HexColor("#555555"), alignment=1)
 
     story: list[Any] = []
-    story.append(Paragraph("Акт фитосанитарного обследования", title_style))
-    now = datetime.now(timezone.utc).astimezone().strftime("%d.%m.%Y %H:%M")
-    story.append(Paragraph(f"Дата формирования: {now}", body))
-    story.append(Paragraph(f"Хозяйство: <b>{farm}</b> &nbsp;&nbsp; Поле: <b>{field}</b>", body))
-    story.append(Paragraph(f"Дата съёмки: {survey_date}", body))
+    story.append(Paragraph("АКТ<br/>фитосанитарного обследования", center))
+    story.append(Spacer(1, 4))
+    story.append(Paragraph(f"№ {act_no}", ParagraphStyle("N", parent=body, alignment=1)))
+    story.append(Spacer(1, 8))
     story.append(
         Paragraph(
-            f"Координаты участка (WGS-84): {field_lat:.6f}°, {field_lon:.6f}°",
+            f"«{today.strftime('%d.%m.%Y')}» г.&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;"
+            f"Хозяйство: <b>{farm}</b>, поле: <b>{field}</b>",
             body,
         )
     )
-    story.append(Paragraph("Вредитель: Cuscuta campestris (повилика полевая)", body))
     story.append(Spacer(1, 8))
+    story.append(
+        Paragraph(
+            "Настоящий акт составлен по результатам дистанционного фитосанитарного "
+            f"обследования на наличие карантинного сорного растения {PEST} "
+            "на основе ортофотоплана аэрофотосъёмки БПЛА.",
+            body,
+        )
+    )
+    story.append(Paragraph("1. Общие сведения", h))
+    info = [
+        ["Хозяйство (землепользователь)", farm],
+        ["Поле / участок", field],
+        ["Дата аэрофотосъёмки", survey_date or "—"],
+        ["Дата составления акта", today.strftime("%d.%m.%Y")],
+        ["Координаты центра участка (WGS-84)", f"{field_lat:.6f}° с.ш., {field_lon:.6f}° в.д."],
+        ["Объект выявления", PEST],
+        ["Количество выявленных очагов", str(len(features))],
+    ]
+    t_info = Table(info, colWidths=[75 * mm, 95 * mm])
+    t_info.setStyle(
+        TableStyle(
+            [
+                ("FONTNAME", (0, 0), (-1, -1), font),
+                ("FONTNAME", (1, 0), (1, -1), font_bold),
+                ("FONTSIZE", (0, 0), (-1, -1), 9),
+                ("GRID", (0, 0), (-1, -1), 0.6, colors.black),
+                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                ("TOPPADDING", (0, 0), (-1, -1), 4),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+                ("LEFTPADDING", (0, 0), (-1, -1), 5),
+            ]
+        )
+    )
+    story.append(t_info)
 
-    map_buf = io.BytesIO(map_png)
-    story.append(RLImage(map_buf, width=170 * mm, height=102 * mm))
-    story.append(Paragraph("Мини-карта выбранного участка с контурами очагов", small))
-    story.append(Spacer(1, 10))
+    story.append(Paragraph("2. Схема расположения очагов на участке", h))
+    story.append(RLImage(io.BytesIO(map_png), width=170 * mm, height=102 * mm))
+    story.append(Paragraph("Рисунок. Ортофотоплан с контурами очагов повилики.", small))
 
-    table_data = [["№", "Долгота", "Широта", "Площадь, м²"]]
-    for n, lon, lat, m2 in rows_data:
-        table_data.append([str(n), f"{lon:.6f}", f"{lat:.6f}", f"{m2:.1f}"])
-    table_data.append(["", "", "Итого", f"{total_m2:.1f}"])
-
-    tbl = Table(table_data, colWidths=[15 * mm, 40 * mm, 40 * mm, 40 * mm])
+    story.append(Paragraph("3. Сведения о выявленных очагах", h))
+    table_data = [["№ п/п", "Долгота, °", "Широта, °", "Площадь, м²", "Площадь, га"]]
+    for n, lon, lat, m2, ha in rows_data:
+        table_data.append([str(n), f"{lon:.6f}", f"{lat:.6f}", f"{m2:.1f}", f"{ha:.4f}"])
+    tbl = Table(table_data, colWidths=[15 * mm, 35 * mm, 35 * mm, 35 * mm, 30 * mm])
     tbl.setStyle(
         TableStyle(
             [
                 ("FONTNAME", (0, 0), (-1, 0), font_bold),
                 ("FONTNAME", (0, 1), (-1, -1), font),
-                ("FONTSIZE", (0, 0), (-1, -1), 9),
-                ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#E8F5E9")),
-                ("FONTNAME", (0, -1), (-1, -1), font_bold),
-                ("GRID", (0, 0), (-1, -1), 0.4, colors.grey),
-                ("ALIGN", (0, 0), (0, -1), "CENTER"),
-                ("ALIGN", (-1, 1), (-1, -1), "RIGHT"),
+                ("FONTSIZE", (0, 0), (-1, -1), 8),
+                ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#EEEEEE")),
+                ("GRID", (0, 0), (-1, -1), 0.6, colors.black),
+                ("ALIGN", (0, 0), (-1, 0), "CENTER"),
+                ("ALIGN", (0, 1), (0, -1), "CENTER"),
+                ("ALIGN", (-2, 1), (-1, -1), "RIGHT"),
                 ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                ("TOPPADDING", (0, 0), (-1, -1), 3),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+            ]
+        )
+    )
+    story.append(tbl)
+    story.append(Spacer(1, 6))
+    totals = [
+        ["Итого очагов", str(len(features))],
+        ["Общая площадь заражения, м²", f"{total_m2:.1f}"],
+        ["Общая площадь заражения, га", f"{total_m2 / 10000:.4f}"],
+    ]
+    tt = Table(totals, colWidths=[120 * mm, 50 * mm])
+    tt.setStyle(
+        TableStyle(
+            [
+                ("FONTNAME", (0, 0), (-1, -1), font_bold),
+                ("FONTSIZE", (0, 0), (-1, -1), 9),
+                ("GRID", (0, 0), (-1, -1), 0.6, colors.black),
+                ("ALIGN", (1, 0), (1, -1), "RIGHT"),
                 ("TOPPADDING", (0, 0), (-1, -1), 4),
                 ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
             ]
         )
     )
-    story.append(tbl)
-    story.append(Spacer(1, 8))
+    story.append(tt)
+
+    story.append(Paragraph("4. Заключение", h))
     story.append(
         Paragraph(
-            f"Общая площадь заражения: <b>{total_m2:.1f} м²</b> ({total_m2 / 10000:.4f} га)",
+            f"На обследованном участке выявлено {len(features)} очаг(ов) повилики полевой "
+            f"общей площадью {total_m2:.1f} м² ({total_m2 / 10000:.4f} га). "
+            "Рекомендуется проведение мероприятий по локализации и ликвидации очагов "
+            "в соответствии с действующими фитосанитарными требованиями.",
             body,
         )
     )
-    story.append(Spacer(1, 16))
-    story.append(Paragraph("_________________ / _________________", body))
-    story.append(Paragraph("Подпись ответственного лица", small))
+    story.append(Paragraph("5. Подписи", h))
+    story.append(Spacer(1, 10))
+    for role in (
+        "Представитель организации",
+        "Специалист (агроном / фитопатолог)",
+        "Представитель хозяйства",
+    ):
+        story.append(Paragraph(f"{role}: ________________ / ________________", body))
+        story.append(Paragraph("(подпись)&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;(ФИО)", small))
+        story.append(Spacer(1, 8))
+    story.append(Paragraph("М.П.", body))
+    story.append(Spacer(1, 8))
+    story.append(
+        Paragraph(
+            "Акт составлен в двух экземплярах. Приложение: схема очагов (разд. 2), таблица очагов (разд. 3).",
+            small,
+        )
+    )
 
     doc.build(story)
     return buf.getvalue()

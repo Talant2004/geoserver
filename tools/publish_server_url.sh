@@ -24,6 +24,22 @@ tunnel_url() {
     grep -v '^https://api\.' | tail -1 || true
 }
 
+# Временный туннель нельзя переподключить к удалённому адресу, поэтому при поломке
+# контейнер пересоздаётся и запрашивает новый адрес.
+create_tunnel() {
+  docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
+  docker run -d --name "$CONTAINER" --restart unless-stopped --network server_default \
+    cloudflare/cloudflared:latest tunnel --no-autoupdate --protocol http2 --url http://gateway:80 >/dev/null
+  date +%s > "$WORK/last_restart"
+}
+
+# Частые запросы новых туннелей Cloudflare отклоняет (429), поэтому не чаще раза в 5 минут.
+restart_allowed() {
+  local last
+  last=$(cat "$WORK/last_restart" 2>/dev/null || echo 0)
+  [ $(( $(date +%s) - last )) -ge 300 ]
+}
+
 # Ждёт, пока туннель выдаст адрес, отличный от $1.
 wait_new_url() {
   local old=$1 u
@@ -36,10 +52,10 @@ wait_new_url() {
 }
 
 fresh=0  # туннель только что запущен: адрес ещё подключается, проверять рано
-if ! docker inspect "$CONTAINER" >/dev/null 2>&1; then
+if ! docker inspect "$CONTAINER" >/dev/null 2>&1 ||
+   ! docker inspect -f '{{json .Config.Cmd}}' "$CONTAINER" | grep -q -- '--url'; then
   say "туннеля нет, создаю"
-  docker run -d --name "$CONTAINER" --restart unless-stopped --network server_default \
-    cloudflare/cloudflared:latest tunnel --no-autoupdate --protocol http2 --url http://gateway:80 >/dev/null
+  create_tunnel
   wait_new_url "" >/dev/null || true
   fresh=1
 elif [ "$(docker inspect -f '{{.State.Running}}' "$CONTAINER")" != true ]; then
@@ -75,8 +91,12 @@ else
   fi
 fi
 if [ -n "$broken" ]; then
-  say "$broken — перезапускаю туннель"
-  docker restart "$CONTAINER" >/dev/null
+  if ! restart_allowed; then
+    say "$broken — туннель недавно перезапускался, жду"
+    exit 1
+  fi
+  say "$broken — пересоздаю туннель"
+  create_tunnel
   url=$(wait_new_url "$url") || { say "туннель не выдал новый адрес за минуту"; exit 1; }
   say "новый адрес туннеля $url"
 fi
